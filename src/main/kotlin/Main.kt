@@ -51,24 +51,30 @@ fun main(args: Array<String>) = runBlocking {
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
 
-    val apiKey = config?.apiKey
-    if (apiKey.isNullOrEmpty()) {
-        println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable.${ANSI_RESET}")
+    val argModel = args.getOrNull(0)
+    val argApiKey = args.getOrNull(1)
+
+    val apiKey = argApiKey ?: System.getenv("MISTRAL_API_KEY") ?: config?.apiKey
+    if (apiKey.isNullOrEmpty() || apiKey == "MISTRAL_API_KEY") {
+        println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable, pass it as second CLI argument or put it in Config.json.${ANSI_RESET}")
         return@runBlocking
     }
 
-    var model = config?.model ?: "mistral-small-latest"
+    var model = argModel ?: config?.model ?: "mistral-small-latest"
     println("${ANSI_YELLOW}Using model: $model${ANSI_RESET}")
     println("${ANSI_YELLOW}Type 'help' for list of commands.${ANSI_RESET}")
     println("${ANSI_RED}Type 'exit' or 'quit' to close.${ANSI_RESET}")
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
-    val rawSystemPrompt = File(config?.systemPrompt ?: "system.txt").readText()
-
-//    val rawSystemPrompt = object {}.javaClass.getResourceAsStream("/")
-//        ?.bufferedReader()
-//        ?.use { it.readText() }
-//        ?: throw Exception("Could not find system.txt in resources")
+    val systemPromptFile = File(config?.systemPrompt ?: "system.txt")
+    val rawSystemPrompt = if (systemPromptFile.exists()) {
+        systemPromptFile.readText()
+    } else {
+        object {}.javaClass.getResourceAsStream("/system.txt")
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: throw Exception("Could not find system.txt in local filesystem or bundled resources")
+    }
 
     val systemPrompt = "$rawSystemPrompt\n\nIMPORTANT: The current operating system is ${System.getProperty("os.name")}. Ensure all generated commands are compatible with this OS."
 
@@ -78,6 +84,15 @@ fun main(args: Array<String>) = runBlocking {
         Message(role = "system", content = systemPrompt)
     )
     val commandHistory = mutableListOf<String>()
+    val historyFile = File(System.getProperty("user.home"), ".clihelper_history")
+
+    if (historyFile.exists()) {
+        try {
+            commandHistory.addAll(historyFile.readLines())
+        } catch (e: Exception) {
+            println("${ANSI_YELLOW}Warning: Could not read history file: ${e.message}${ANSI_RESET}")
+        }
+    }
 
     while (true) {
         print("${ANSI_GREEN}> ${ANSI_RESET}")
@@ -109,9 +124,24 @@ fun main(args: Array<String>) = runBlocking {
             println("  ${ANSI_CYAN}model <model_name>${ANSI_RESET} - Change model")
             println("  ${ANSI_CYAN}reload${ANSI_RESET} - Reload configuration")
             println("  ${ANSI_CYAN}sysinfo${ANSI_RESET} - Show system information")
+            println("  ${ANSI_CYAN}export [filename]${ANSI_RESET} - Export command history")
             println("  ${ANSI_CYAN}exit${ANSI_RESET}  - Exit the application")
             println("  ${ANSI_CYAN}quit${ANSI_RESET}  - Exit the application")
             println("Any other input will be processed by the AI.")
+            continue
+        }
+
+        // export history
+        if (input.equals("export", ignoreCase = true) || input.lowercase().startsWith("export ")) {
+            val parts = input.split(" ")
+            val filename = if (parts.size > 1 && parts[1].isNotBlank()) parts[1] else "clihelper_export.txt"
+            val exportFile = File(filename)
+            try {
+                exportFile.writeText(commandHistory.joinToString(System.lineSeparator()) + System.lineSeparator())
+                println("${ANSI_GREEN}Command history exported to ${exportFile.absolutePath}${ANSI_RESET}")
+            } catch (e: Exception) {
+                println("${ANSI_RED}Error exporting history: ${e.message}${ANSI_RESET}")
+            }
             continue
         }
 
@@ -196,6 +226,11 @@ fun main(args: Array<String>) = runBlocking {
         }
 
         commandHistory.add(input)
+        try {
+            historyFile.appendText(input + System.lineSeparator())
+        } catch (e: Exception) {
+            println("${ANSI_YELLOW}Warning: Could not save to history file: ${e.message}${ANSI_RESET}")
+        }
 
     // TODO Implement Different answers Like
         //  - "I don't know how to do that"
