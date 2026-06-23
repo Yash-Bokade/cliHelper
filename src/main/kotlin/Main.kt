@@ -15,6 +15,14 @@ val BlockedCommands = listOf("rmdir", "del", "rm")
 
 val prettyJson = Json { prettyPrint = true }
 
+fun cleanMarkdownCodeBlocks(text: String): String {
+    return text
+        .replace(Regex("^```[a-zA-Z]*\\r?\\n", RegexOption.MULTILINE), "")
+        .replace(Regex("\\r?\\n```$", RegexOption.MULTILINE), "")
+        .replace(Regex("^```$", RegexOption.MULTILINE), "")
+        .trim()
+}
+
 // ANSI Color Codes
 const val ANSI_RESET = "\u001B[0m"
 const val ANSI_BLACK = "\u001B[30m"
@@ -51,13 +59,12 @@ fun main(args: Array<String>) = runBlocking {
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
 
-    val apiKey = config?.apiKey
+    var model = args.getOrNull(0) ?: config?.model ?: "mistral-small-latest"
+    val apiKey = args.getOrNull(1) ?: System.getenv("MISTRAL_API_KEY") ?: config?.apiKey?.takeIf { it != "MISTRAL_API_KEY" }
     if (apiKey.isNullOrEmpty()) {
         println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable.${ANSI_RESET}")
         return@runBlocking
     }
-
-    var model = config?.model ?: "mistral-small-latest"
     println("${ANSI_YELLOW}Using model: $model${ANSI_RESET}")
     println("${ANSI_YELLOW}Type 'help' for list of commands.${ANSI_RESET}")
     println("${ANSI_RED}Type 'exit' or 'quit' to close.${ANSI_RESET}")
@@ -105,6 +112,7 @@ fun main(args: Array<String>) = runBlocking {
             println("  ${ANSI_CYAN}help${ANSI_RESET}  - Show this help message")
             println("  ${ANSI_CYAN}clear${ANSI_RESET} - Clear the terminal screen")
             println("  ${ANSI_CYAN}history${ANSI_RESET} - Show command history")
+            println("  ${ANSI_CYAN}export [file]${ANSI_RESET} - Export command history to file")
             println("  ${ANSI_CYAN}config${ANSI_RESET} - Show configuration")
             println("  ${ANSI_CYAN}model <model_name>${ANSI_RESET} - Change model")
             println("  ${ANSI_CYAN}reload${ANSI_RESET} - Reload configuration")
@@ -127,6 +135,19 @@ fun main(args: Array<String>) = runBlocking {
             println("${ANSI_CYAN}Command History:${ANSI_RESET}")
             commandHistory.forEachIndexed { index, cmd ->
                 println("  ${index + 1}: $cmd")
+            }
+            continue
+        }
+
+        // Export command history
+        if (input.startsWith("export", ignoreCase = true)) {
+            val parts = input.split(Regex("\\s+"))
+            val filename = if (parts.size > 1 && parts[1].isNotBlank()) parts[1] else "clihelper_export.txt"
+            try {
+                File(filename).writeText(commandHistory.joinToString(System.lineSeparator()))
+                println("${ANSI_GREEN}Command history exported to $filename${ANSI_RESET}")
+            } catch (e: Exception) {
+                println("${ANSI_RED}Failed to export history: ${e.message}${ANSI_RESET}")
             }
             continue
         }
@@ -202,7 +223,7 @@ fun main(args: Array<String>) = runBlocking {
         //  - "I need Mode Data"
 
 
-        val userMessageText = "$input\nonly give the cmd output and no explanation of what is it doing or what will happen or in code block | just plain text"
+        val userMessageText = "$input${System.lineSeparator()}only give the cmd output and no explanation of what is it doing or what will happen or in code block | just plain text"
         promptMessages.add(Message(role = "user", content = userMessageText))
 
         val req = ChatRequest(
@@ -228,11 +249,7 @@ fun main(args: Array<String>) = runBlocking {
 
             // TODO Optimize this checking of the command
             // Clean up markdown code blocks if the AI includes them
-            textOutput = textOutput
-                .replace(Regex("^```[a-zA-Z]*\\n", RegexOption.MULTILINE), "")
-                .replace(Regex("\\n```$", RegexOption.MULTILINE), "")
-                .replace(Regex("^```$", RegexOption.MULTILINE), "")
-                .trim()
+            textOutput = cleanMarkdownCodeBlocks(textOutput)
 
             val cmdToken = textOutput.split(" ")
 
@@ -271,7 +288,7 @@ fun main(args: Array<String>) = runBlocking {
             var line: String?
             while (reader.readLine().also { line = it } != null) {
                 println("${ANSI_WHITE}$line${ANSI_RESET}")
-                outputBuilder.append(line).append("\n")
+                outputBuilder.append(line).append(System.lineSeparator())
             }
 
             process.waitFor()
