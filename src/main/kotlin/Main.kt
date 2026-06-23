@@ -51,13 +51,22 @@ fun main(args: Array<String>) = runBlocking {
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
 
-    val apiKey = config?.apiKey
-    if (apiKey.isNullOrEmpty()) {
-        println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable.${ANSI_RESET}")
-        return@runBlocking
+    var model = if (args.isNotEmpty()) {
+        args[0]
+    } else {
+        config?.model ?: "mistral-small-latest"
     }
 
-    var model = config?.model ?: "mistral-small-latest"
+    val apiKey = if (args.size > 1) {
+        args[1]
+    } else {
+        System.getenv("MISTRAL_API_KEY") ?: config?.apiKey
+    }
+
+    if (apiKey.isNullOrEmpty()) {
+        println("${ANSI_RED}Error: Please provide the Mistral API key via the second CLI argument, MISTRAL_API_KEY environment variable, or Config.json.${ANSI_RESET}")
+        return@runBlocking
+    }
     println("${ANSI_YELLOW}Using model: $model${ANSI_RESET}")
     println("${ANSI_YELLOW}Type 'help' for list of commands.${ANSI_RESET}")
     println("${ANSI_RED}Type 'exit' or 'quit' to close.${ANSI_RESET}")
@@ -78,6 +87,12 @@ fun main(args: Array<String>) = runBlocking {
         Message(role = "system", content = systemPrompt)
     )
     val commandHistory = mutableListOf<String>()
+
+    val userHome = System.getProperty("user.home")
+    val historyFile = File(userHome, ".clihelper_history")
+    if (!historyFile.exists()) {
+        historyFile.createNewFile()
+    }
 
     while (true) {
         print("${ANSI_GREEN}> ${ANSI_RESET}")
@@ -107,6 +122,7 @@ fun main(args: Array<String>) = runBlocking {
             println("  ${ANSI_CYAN}history${ANSI_RESET} - Show command history")
             println("  ${ANSI_CYAN}config${ANSI_RESET} - Show configuration")
             println("  ${ANSI_CYAN}model <model_name>${ANSI_RESET} - Change model")
+            println("  ${ANSI_CYAN}export [filename]${ANSI_RESET} - Export command history to a file")
             println("  ${ANSI_CYAN}reload${ANSI_RESET} - Reload configuration")
             println("  ${ANSI_CYAN}sysinfo${ANSI_RESET} - Show system information")
             println("  ${ANSI_CYAN}exit${ANSI_RESET}  - Exit the application")
@@ -195,7 +211,26 @@ fun main(args: Array<String>) = runBlocking {
             continue
         }
 
+        // export command
+        if (input.split(" ")[0].equals("export", ignoreCase = true)) {
+            val parts = input.split(" ")
+            val exportFilename = if (parts.size > 1 && parts[1].isNotBlank()) {
+                parts[1]
+            } else {
+                "clihelper_export.txt"
+            }
+            try {
+                val exportFile = File(exportFilename)
+                exportFile.writeText(commandHistory.joinToString(System.lineSeparator()) + System.lineSeparator())
+                println("${ANSI_GREEN}Successfully exported command history to ${exportFile.absolutePath}${ANSI_RESET}")
+            } catch (e: Exception) {
+                println("${ANSI_RED}Error exporting command history: ${e.message}${ANSI_RESET}")
+            }
+            continue
+        }
+
         commandHistory.add(input)
+        historyFile.appendText(input + System.lineSeparator())
 
     // TODO Implement Different answers Like
         //  - "I don't know how to do that"
@@ -229,8 +264,8 @@ fun main(args: Array<String>) = runBlocking {
             // TODO Optimize this checking of the command
             // Clean up markdown code blocks if the AI includes them
             textOutput = textOutput
-                .replace(Regex("^```[a-zA-Z]*\\n", RegexOption.MULTILINE), "")
-                .replace(Regex("\\n```$", RegexOption.MULTILINE), "")
+                .replace(Regex("^```[a-zA-Z]*\\r?\\n", RegexOption.MULTILINE), "")
+                .replace(Regex("\\r?\\n```$", RegexOption.MULTILINE), "")
                 .replace(Regex("^```$", RegexOption.MULTILINE), "")
                 .trim()
 
@@ -271,7 +306,7 @@ fun main(args: Array<String>) = runBlocking {
             var line: String?
             while (reader.readLine().also { line = it } != null) {
                 println("${ANSI_WHITE}$line${ANSI_RESET}")
-                outputBuilder.append(line).append("\n")
+                outputBuilder.append(line).append(System.lineSeparator())
             }
 
             process.waitFor()
@@ -279,7 +314,7 @@ fun main(args: Array<String>) = runBlocking {
             // Add Assistant response to the history so model has context
             promptMessages.add(Message(role = "assistant", content = textOutput))
 
-            promptMessages.add(Message(role = "user", content = "Command Output:\n${outputBuilder.toString()}"))
+            promptMessages.add(Message(role = "user", content = "Command Output:${System.lineSeparator()}${outputBuilder.toString()}"))
 
         } catch (e: Exception) {
             println("${ANSI_RED}Synchronous execution error: ${e.message}\n${ANSI_RESET}")
