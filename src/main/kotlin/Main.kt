@@ -51,13 +51,13 @@ fun main(args: Array<String>) = runBlocking {
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
 
-    val apiKey = config?.apiKey
+    val apiKey = args.getOrNull(1) ?: System.getenv("MISTRAL_API_KEY") ?: config?.apiKey
     if (apiKey.isNullOrEmpty()) {
         println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable.${ANSI_RESET}")
         return@runBlocking
     }
 
-    var model = config?.model ?: "mistral-small-latest"
+    var model = args.getOrNull(0) ?: config?.model ?: "mistral-small-latest"
     println("${ANSI_YELLOW}Using model: $model${ANSI_RESET}")
     println("${ANSI_YELLOW}Type 'help' for list of commands.${ANSI_RESET}")
     println("${ANSI_RED}Type 'exit' or 'quit' to close.${ANSI_RESET}")
@@ -77,7 +77,13 @@ fun main(args: Array<String>) = runBlocking {
     val promptMessages = mutableListOf(
         Message(role = "system", content = systemPrompt)
     )
-    val commandHistory = mutableListOf<String>()
+
+    val historyFile = File(System.getProperty("user.home"), ".clihelper_history")
+    if (!historyFile.exists()) {
+        historyFile.createNewFile()
+    }
+    val commandHistory = historyFile.readLines().toMutableList()
+    val sessionHistory = mutableListOf<String>()
 
     while (true) {
         print("${ANSI_GREEN}> ${ANSI_RESET}")
@@ -109,6 +115,7 @@ fun main(args: Array<String>) = runBlocking {
             println("  ${ANSI_CYAN}model <model_name>${ANSI_RESET} - Change model")
             println("  ${ANSI_CYAN}reload${ANSI_RESET} - Reload configuration")
             println("  ${ANSI_CYAN}sysinfo${ANSI_RESET} - Show system information")
+            println("  ${ANSI_CYAN}export [filename]${ANSI_RESET} - Export session history to a file")
             println("  ${ANSI_CYAN}exit${ANSI_RESET}  - Exit the application")
             println("  ${ANSI_CYAN}quit${ANSI_RESET}  - Exit the application")
             println("Any other input will be processed by the AI.")
@@ -182,9 +189,19 @@ fun main(args: Array<String>) = runBlocking {
             continue
         }
 
+        // export session history
+        if (input.startsWith("export", ignoreCase = true)) {
+            val parts = input.split("\\s+".toRegex())
+            val exportFileName = if (parts.size > 1 && parts[1].isNotBlank()) parts[1] else "clihelper_export.txt"
+            val exportFile = File(exportFileName)
+            exportFile.writeText(sessionHistory.joinToString(System.lineSeparator()) + System.lineSeparator())
+            println("${ANSI_GREEN}Session history exported to $exportFileName${ANSI_RESET}")
+            continue
+        }
+
         // another version for inline model updating
-        if (input.split(" ")[0].equals("model" , ignoreCase = true)) {
-            val parts = input.split(" ")
+        if (input.split("\\s+".toRegex())[0].equals("model" , ignoreCase = true)) {
+            val parts = input.split("\\s+".toRegex())
             if (parts.size > 1 && parts[1].isNotBlank()) {
                 model = parts[1]
                 println("Model changed to $model")
@@ -196,6 +213,8 @@ fun main(args: Array<String>) = runBlocking {
         }
 
         commandHistory.add(input)
+        sessionHistory.add(input)
+        historyFile.appendText("$input${System.lineSeparator()}")
 
     // TODO Implement Different answers Like
         //  - "I don't know how to do that"
@@ -229,12 +248,12 @@ fun main(args: Array<String>) = runBlocking {
             // TODO Optimize this checking of the command
             // Clean up markdown code blocks if the AI includes them
             textOutput = textOutput
-                .replace(Regex("^```[a-zA-Z]*\\n", RegexOption.MULTILINE), "")
-                .replace(Regex("\\n```$", RegexOption.MULTILINE), "")
+                .replace(Regex("^```[a-zA-Z]*\\r?\\n", RegexOption.MULTILINE), "")
+                .replace(Regex("\\r?\\n```$", RegexOption.MULTILINE), "")
                 .replace(Regex("^```$", RegexOption.MULTILINE), "")
                 .trim()
 
-            val cmdToken = textOutput.split(" ")
+            val cmdToken = textOutput.split("\\s+".toRegex())
 
             if (cmdToken.isNotEmpty()) {
                 val command = cmdToken[0].substringAfterLast("/").substringAfterLast("\\").lowercase()
@@ -271,7 +290,7 @@ fun main(args: Array<String>) = runBlocking {
             var line: String?
             while (reader.readLine().also { line = it } != null) {
                 println("${ANSI_WHITE}$line${ANSI_RESET}")
-                outputBuilder.append(line).append("\n")
+                outputBuilder.append(line).append(System.lineSeparator())
             }
 
             process.waitFor()
