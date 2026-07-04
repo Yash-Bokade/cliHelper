@@ -51,33 +51,52 @@ fun main(args: Array<String>) = runBlocking {
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
 
-    val apiKey = config?.apiKey
+    val cliModel = args.getOrNull(0)
+    val cliApiKey = args.getOrNull(1)
+
+    var model = cliModel ?: config?.model ?: "mistral-small-latest"
+    val apiKey = cliApiKey ?: System.getenv("MISTRAL_API_KEY") ?: config?.apiKey
+
     if (apiKey.isNullOrEmpty()) {
-        println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable.${ANSI_RESET}")
+        println("${ANSI_RED}Error: Please set the MISTRAL_API_KEY environment variable or pass it as an argument.${ANSI_RESET}")
         return@runBlocking
     }
 
-    var model = config?.model ?: "mistral-small-latest"
     println("${ANSI_YELLOW}Using model: $model${ANSI_RESET}")
     println("${ANSI_YELLOW}Type 'help' for list of commands.${ANSI_RESET}")
     println("${ANSI_RED}Type 'exit' or 'quit' to close.${ANSI_RESET}")
     println("${ANSI_CYAN}=====================================================${ANSI_RESET}")
 
-    val rawSystemPrompt = File(config?.systemPrompt ?: "system.txt").readText()
+    val systemPromptPath = config?.systemPrompt ?: "system.txt"
+    val systemPromptFile = File(systemPromptPath)
 
-//    val rawSystemPrompt = object {}.javaClass.getResourceAsStream("/")
-//        ?.bufferedReader()
-//        ?.use { it.readText() }
-//        ?: throw Exception("Could not find system.txt in resources")
+    val rawSystemPrompt = if (systemPromptFile.exists()) {
+        systemPromptFile.readText()
+    } else {
+        object {}.javaClass.getResourceAsStream("/system.txt")
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: throw Exception("Could not find $systemPromptPath locally or in resources")
+    }
 
-    val systemPrompt = "$rawSystemPrompt\n\nIMPORTANT: The current operating system is ${System.getProperty("os.name")}. Ensure all generated commands are compatible with this OS."
+    val systemPrompt = "$rawSystemPrompt${System.lineSeparator()}${System.lineSeparator()}IMPORTANT: The current operating system is ${System.getProperty("os.name")}. Ensure all generated commands are compatible with this OS."
 
     val restClient = MistralRestClient(apiKey)
 
     val promptMessages = mutableListOf(
         Message(role = "system", content = systemPrompt)
     )
+
+    val historyFile = File(System.getProperty("user.home"), ".clihelper_history")
     val commandHistory = mutableListOf<String>()
+
+    if (historyFile.exists()) {
+        historyFile.readLines().forEach { line ->
+            if (line.isNotBlank()) {
+                commandHistory.add(line)
+            }
+        }
+    }
 
     while (true) {
         print("${ANSI_GREEN}> ${ANSI_RESET}")
@@ -105,6 +124,7 @@ fun main(args: Array<String>) = runBlocking {
             println("  ${ANSI_CYAN}help${ANSI_RESET}  - Show this help message")
             println("  ${ANSI_CYAN}clear${ANSI_RESET} - Clear the terminal screen")
             println("  ${ANSI_CYAN}history${ANSI_RESET} - Show command history")
+            println("  ${ANSI_CYAN}export [filename]${ANSI_RESET} - Export command history to a file")
             println("  ${ANSI_CYAN}config${ANSI_RESET} - Show configuration")
             println("  ${ANSI_CYAN}model <model_name>${ANSI_RESET} - Change model")
             println("  ${ANSI_CYAN}reload${ANSI_RESET} - Reload configuration")
@@ -127,6 +147,20 @@ fun main(args: Array<String>) = runBlocking {
             println("${ANSI_CYAN}Command History:${ANSI_RESET}")
             commandHistory.forEachIndexed { index, cmd ->
                 println("  ${index + 1}: $cmd")
+            }
+            continue
+        }
+
+        // Export command history
+        if (input.split("\\s+".toRegex())[0].equals("export", ignoreCase = true)) {
+            val parts = input.split("\\s+".toRegex())
+            val exportFileName = if (parts.size > 1 && parts[1].isNotBlank()) parts[1] else "clihelper_export.txt"
+            val exportFile = File(exportFileName)
+            try {
+                exportFile.writeText(commandHistory.joinToString(System.lineSeparator()))
+                println("${ANSI_GREEN}History exported to ${exportFile.absolutePath}${ANSI_RESET}")
+            } catch (e: Exception) {
+                println("${ANSI_RED}Failed to export history: ${e.message}${ANSI_RESET}")
             }
             continue
         }
@@ -159,43 +193,45 @@ fun main(args: Array<String>) = runBlocking {
         }
 
         // allows update of model
-        if (input.equals("model", ignoreCase = true)) {
-            println("Current Model = ${model}")
-            println("Enter New Model Name")
-            val d = readln().trim()
-
-            if (d.isEmpty()) {
-                println("${ANSI_YELLOW}Model name cannot be empty. Model unchanged.${ANSI_RESET}")
-                continue
-            }
-            if (!d.contains("-")) {
-                println("${ANSI_YELLOW}Warning: Valid Mistral models typically look like 'mistral-small-latest'.${ANSI_RESET}")
-            }
-
-            if (d != model) {
-                model = d
-                println("Model changed to $model")
-            } else {
-                println("Model is already $model")
-            }
-            System.out.flush()
-            continue
-        }
-
-        // another version for inline model updating
-        if (input.split(" ")[0].equals("model" , ignoreCase = true)) {
-            val parts = input.split(" ")
+        if (input.split("\\s+".toRegex())[0].equals("model" , ignoreCase = true)) {
+            val parts = input.split("\\s+".toRegex())
             if (parts.size > 1 && parts[1].isNotBlank()) {
-                model = parts[1]
-                println("Model changed to $model")
+                val d = parts[1]
+                if (!d.contains("-")) {
+                    println("${ANSI_YELLOW}Warning: Valid Mistral models typically look like 'mistral-small-latest'.${ANSI_RESET}")
+                }
+                if (d != model) {
+                    model = d
+                    println("Model changed to $model")
+                } else {
+                    println("Model is already $model")
+                }
             } else {
-                println("${ANSI_YELLOW}Please provide a model name, e.g., 'model mistral-small-latest'${ANSI_RESET}")
+                println("Current Model = ${model}")
+                println("Enter New Model Name")
+                val d = readln().trim()
+
+                if (d.isEmpty()) {
+                    println("${ANSI_YELLOW}Model name cannot be empty. Model unchanged.${ANSI_RESET}")
+                    continue
+                }
+                if (!d.contains("-")) {
+                    println("${ANSI_YELLOW}Warning: Valid Mistral models typically look like 'mistral-small-latest'.${ANSI_RESET}")
+                }
+
+                if (d != model) {
+                    model = d
+                    println("Model changed to $model")
+                } else {
+                    println("Model is already $model")
+                }
             }
             System.out.flush()
             continue
         }
 
         commandHistory.add(input)
+        historyFile.appendText(input + System.lineSeparator())
 
     // TODO Implement Different answers Like
         //  - "I don't know how to do that"
@@ -229,12 +265,12 @@ fun main(args: Array<String>) = runBlocking {
             // TODO Optimize this checking of the command
             // Clean up markdown code blocks if the AI includes them
             textOutput = textOutput
-                .replace(Regex("^```[a-zA-Z]*\\n", RegexOption.MULTILINE), "")
-                .replace(Regex("\\n```$", RegexOption.MULTILINE), "")
+                .replace(Regex("^```[a-zA-Z]*\\r?\\n", RegexOption.MULTILINE), "")
+                .replace(Regex("\\r?\\n```$", RegexOption.MULTILINE), "")
                 .replace(Regex("^```$", RegexOption.MULTILINE), "")
                 .trim()
 
-            val cmdToken = textOutput.split(" ")
+            val cmdToken = textOutput.split("\\s+".toRegex())
 
             if (cmdToken.isNotEmpty()) {
                 val command = cmdToken[0].substringAfterLast("/").substringAfterLast("\\").lowercase()
@@ -271,7 +307,7 @@ fun main(args: Array<String>) = runBlocking {
             var line: String?
             while (reader.readLine().also { line = it } != null) {
                 println("${ANSI_WHITE}$line${ANSI_RESET}")
-                outputBuilder.append(line).append("\n")
+                outputBuilder.append(line).append(System.lineSeparator())
             }
 
             process.waitFor()
@@ -279,10 +315,10 @@ fun main(args: Array<String>) = runBlocking {
             // Add Assistant response to the history so model has context
             promptMessages.add(Message(role = "assistant", content = textOutput))
 
-            promptMessages.add(Message(role = "user", content = "Command Output:\n${outputBuilder.toString()}"))
+            promptMessages.add(Message(role = "user", content = "Command Output:${System.lineSeparator()}${outputBuilder.toString()}"))
 
         } catch (e: Exception) {
-            println("${ANSI_RED}Synchronous execution error: ${e.message}\n${ANSI_RESET}")
+            println("${ANSI_RED}Synchronous execution error: ${e.message}${System.lineSeparator()}${ANSI_RESET}")
             promptMessages.removeLast() // rollback on error
         }
     }
